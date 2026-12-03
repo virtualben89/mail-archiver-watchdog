@@ -82,7 +82,7 @@ Mail-Archiver (that is what the notifications are for).
 
 The scratch image has no shell or curl, so `mail-archiver-watchdog healthcheck` performs the request
 (`GET http://LISTEN_ADDR/healthz`, exit 0 on 200). The Dockerfile has no hard-coded `HEALTHCHECK` because
-`LISTEN_ADDR` is optional; enable it in compose as shown below.
+`LISTEN_ADDR` is optional; enable it in compose as shown below. Use the exec form (`test: ["CMD", ...]`): `CMD-SHELL` (also `docker run --health-cmd`) needs `/bin/sh`, which a scratch image does not have, and reports `unhealthy`.
 
 ## Gotify setup
 

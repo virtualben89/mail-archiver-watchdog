@@ -1,0 +1,13 @@
+.git
+.github
+bin
+dist
+*.test
+coverage.out
+.env
+*.token
+PROMPT.md
+Dockerfile
+.dockerignore
+*.md
+!LICENSE

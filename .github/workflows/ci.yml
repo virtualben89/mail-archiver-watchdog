@@ -69,4 +69,4 @@ jobs:
           done
           if [ "$ok" != 1 ]; then docker logs maw-smoke; exit 1; fi
           sleep 2
-          docker logs maw-smoke 2>&1 | grep -q 'API check failed'
+          docker logs maw-smoke 2>&1 | grep -q 'API not reachable yet, retrying (startup grace)'

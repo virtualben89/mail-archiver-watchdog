@@ -70,7 +70,7 @@ func newLogger(cfg *config.Config, w io.Writer) *slog.Logger {
 // which has no shell, curl or wget: GET http://LISTEN_ADDR/healthz.
 func healthcheck(listen string, stderr io.Writer) int {
 	if listen == "" {
-		_, _ = fmt.Fprintln(stderr, "healthcheck: LISTEN_ADDR is not set (the /healthz server is disabled)")
+		_, _ = fmt.Fprintln(stderr, "healthcheck: LISTEN_ADDR is not set (the /healthz server is disabled); set LISTEN_ADDR, e.g. 127.0.0.1:8080, in the environment of the watchdog service")
 		return 1
 	}
 	u, err := healthURL(listen)

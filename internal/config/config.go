@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// MaxStartupGrace bounds STARTUP_GRACE: a longer wait would hide a real outage.
+const MaxStartupGrace = 10 * time.Minute
+
 // Config is the validated runtime configuration.
 type Config struct {
 	BaseURL  string // Mail-Archiver base URL
@@ -33,6 +36,7 @@ type Config struct {
 	ExpectedAccounts int // -1 = not set
 	IgnoreAccounts   map[string]bool
 
+	StartupGrace  time.Duration // 0 = off
 	HTTPTimeout   time.Duration
 	InsecureTLS   bool
 	PrioAlert     int
@@ -63,6 +67,7 @@ func (c *Config) LogValue() slog.Value {
 		slog.String("tz", c.Location.String()),
 		slog.Int("expected_accounts", c.ExpectedAccounts),
 		slog.Int("ignore_accounts", len(c.IgnoreAccounts)),
+		slog.Duration("startup_grace", c.StartupGrace),
 		slog.Duration("http_timeout", c.HTTPTimeout),
 		slog.Bool("tls_insecure_skip_verify", c.InsecureTLS),
 		slog.Int("priority_alert", c.PrioAlert),
@@ -97,6 +102,11 @@ func Load(e Env) (*Config, error) {
 	c.StaleAfter = l.duration("STALE_AFTER", 45*time.Minute, time.Second, false)
 	c.RemindAfter = l.duration("REMIND_AFTER", 0, 0, true)
 	c.QuietEscalateAfter = l.duration("QUIET_ESCALATE_AFTER", 60*time.Minute, 0, true)
+	c.StartupGrace = l.duration("STARTUP_GRACE", 60*time.Second, 0, true)
+	if c.StartupGrace > MaxStartupGrace {
+		l.fail("STARTUP_GRACE: %s is above the maximum %s", c.StartupGrace, MaxStartupGrace)
+		c.StartupGrace = 60 * time.Second
+	}
 	c.HTTPTimeout = l.duration("HTTP_TIMEOUT", 15*time.Second, time.Second, false)
 
 	tz := l.get("TZ")

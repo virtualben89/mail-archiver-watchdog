@@ -37,6 +37,25 @@ type watchdog struct {
 	quiet   *notify.Quiet
 	hb      *server.Heartbeat
 	now     func() time.Time
+
+	start      time.Time // process start, anchor of the startup grace window
+	retryEvery time.Duration
+	// sleep waits d or until ctx ends; false means ctx ended. Injectable for tests.
+	sleep func(ctx context.Context, d time.Duration) bool
+}
+
+// startupRetryInterval is the pause between API probes during the startup grace.
+const startupRetryInterval = 5 * time.Second
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 func newWatchdog(cfg *config.Config, log *slog.Logger, now func() time.Time) (*watchdog, error) {
@@ -64,6 +83,10 @@ func newWatchdog(cfg *config.Config, log *slog.Logger, now func() time.Time) (*w
 		},
 		hb:  server.NewHeartbeat(now()),
 		now: now,
+
+		start:      now(),
+		retryEvery: min(startupRetryInterval, cfg.CheckInterval),
+		sleep:      sleepCtx,
 	}
 	if cfg.QuietEnabled() {
 		w.quiet = notify.NewQuiet(cfg.QuietStart, cfg.QuietEnd, cfg.Location)
@@ -96,7 +119,9 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, now func() t
 		log.Info("serving /healthz", "addr", ln.Addr().String())
 	}
 
-	if cfg.NotifyOnStart {
+	w.waitForAPI(ctx)
+
+	if cfg.NotifyOnStart && ctx.Err() == nil {
 		w.queueStartMessage(ctx)
 	}
 
@@ -120,6 +145,45 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, now func() t
 		case <-tick.C:
 		}
 	}
+}
+
+// waitForAPI delays the first cycle (and the start message) while the API is
+// unreachable during STARTUP_GRACE after process start, e.g. when a reverse
+// proxy in the same compose stack is still coming up. It never alerts; once the
+// API answers or the grace expired the normal cycle decides. Only API
+// reachability gates the wait. /healthz stays up: the heartbeat is renewed on
+// every retry (the retry pause never exceeds CHECK_INTERVAL).
+func (w *watchdog) waitForAPI(ctx context.Context) {
+	grace := w.cfg.StartupGrace
+	if grace <= 0 {
+		return
+	}
+	deadline := w.start.Add(grace)
+	for {
+		err := w.probeAPI(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		left := deadline.Sub(w.now())
+		if left <= 0 {
+			w.log.Warn("API still not reachable after startup grace, continuing", "grace", grace, "err", err)
+			return
+		}
+		w.log.Warn("API not reachable yet, retrying (startup grace)", "err", err, "retry_in", min(w.retryEvery, left), "grace_left", left.Round(time.Second))
+		w.hb.Beat(w.now())
+		if !w.sleep(ctx, min(w.retryEvery, left)) {
+			return
+		}
+	}
+}
+
+// probeAPI performs the same requests as the first part of collect.
+func (w *watchdog) probeAPI(ctx context.Context) error {
+	if _, err := w.api.Health(ctx); err != nil {
+		return err
+	}
+	_, err := w.api.Accounts(ctx)
+	return err
 }
 
 // cycle runs one check, updates the state machine and flushes the outbox.

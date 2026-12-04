@@ -6,8 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-04
+
+### Added
+- `STARTUP_GRACE` (default `60s`, max `10m`, `0` disables): after process start the watchdog waits for the API to
+  become reachable (retry every 5 s) before the first check. The start message is sent after that wait.
+
 ### Fixed
+- False "🚨 Mail-Archiver API nicht erreichbar" alert (followed by "✅ Behoben" 5 minutes later) when the watchdog
+  is started together with the reverse proxy in front of Mail-Archiver, and "Statistik: nicht abrufbar" in the start message.
 - Release workflow: the image label/annotation `org.opencontainers.image.licenses` is set to `MIT AND BSD-3-Clause AND MPL-2.0`; in 1.0.1 the metadata step overrode the Dockerfile label with the repository license `MIT`.
+
+### Changed
+- README compose example uses the `latest` image tag and sets `LISTEN_ADDR` (needed by the `healthcheck`
+  subcommand); the `healthcheck` error for a missing `LISTEN_ADDR` now says how to fix it.
 
 ## [1.0.1] - 2026-12-04
 
@@ -66,6 +78,7 @@ Security fixes from an audit of 1.0.0. No configuration changes, no breaking cha
 - Optional `/healthz` (`LISTEN_ADDR`) and a `healthcheck` subcommand for the scratch image.
 - Static, multi-arch (amd64, arm64) scratch image running as `65532`, read-only rootfs capable, no volume.
 
-[Unreleased]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/virtualben89/mail-archiver-watchdog/releases/tag/v1.0.0

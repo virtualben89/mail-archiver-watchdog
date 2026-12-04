@@ -78,16 +78,28 @@ resolved while the API cannot be queried, because their real state is unknown.
 | `TZ` | no | `UTC` | Time zone for quiet hours (tzdata is embedded in the binary) |
 | `EXPECTED_ACCOUNTS` | no | empty | Expected number of active monitored mailboxes |
 | `IGNORE_ACCOUNTS` | no | empty | Comma-separated email addresses that are not monitored (case-insensitive) |
+| `STARTUP_GRACE` | no | `60s` | After process start, wait up to this long (max `10m`, `0` = off) for the API to become reachable before the first check; no `api` alert during that time (see below) |
 | `HTTP_TIMEOUT` | no | `15s` | Timeout for API and Gotify requests |
 | `TLS_INSECURE_SKIP_VERIFY` | no | `false` | Disable TLS verification (tests only; applies to API and Gotify) |
 | `PRIORITY_ALERT` / `PRIORITY_RECOVERY` / `PRIORITY_DIGEST` | no | `8` / `4` / `5` | Gotify priorities (0-10) |
 | `NOTIFY_ON_START` | no | `false` | Send a start message (with `/stats` numbers) as a function test |
 | `LOG_LEVEL` / `LOG_FORMAT` | no | `info` / `text` | `debug`, `info`, `warn`, `error` / `text`, `json` (`log/slog`) |
-| `LISTEN_ADDR` | no | empty (off) | e.g. `:8080`, serves `/healthz` |
+| `LISTEN_ADDR` | no | empty (off) | e.g. `127.0.0.1:8080`, serves `/healthz`; also required by the `healthcheck` subcommand |
 
 Invalid or missing values stop the start with a clear message and a non-zero exit code. Tokens never appear in logs
 (also not at `debug`) or in error messages. A set but unreadable `_FILE`, or both `X` and `X_FILE`, is an error.
 The API client never sends the Bearer token to another origin or over a downgrade from https to http (redirects).
+
+### Startup grace
+
+When the watchdog starts together with the reverse proxy or Mail-Archiver (e.g. `docker compose up` in one stack),
+the API is usually not reachable for the first seconds. For `STARTUP_GRACE` after process start (default `60s`)
+a failing API check (unreachable, non-200, 401) therefore raises **no** alert: the watchdog logs
+`API not reachable yet, retrying (startup grace)` and retries every 5 s (at most `CHECK_INTERVAL`) until the API
+answers or the grace window is over. Only then the first normal check runs (and alerts as usual if the API is still
+down), and the `NOTIFY_ON_START` message is sent after that wait, so its statistics are current. Health and stale
+findings are not delayed. `/healthz` stays `200` throughout. `STARTUP_GRACE=0` restores the immediate first check.
+A stopped watchdog (SIGTERM) leaves the wait immediately.
 
 ### `/healthz` and the `healthcheck` subcommand
 
@@ -97,7 +109,7 @@ Mail-Archiver (that is what the notifications are for).
 
 The scratch image has no shell or curl, so `mail-archiver-watchdog healthcheck` performs the request
 (`GET http://LISTEN_ADDR/healthz`, exit 0 on 200). The Dockerfile has no hard-coded `HEALTHCHECK` because
-`LISTEN_ADDR` is optional; enable it in compose as shown below. Use the exec form (`test: ["CMD", ...]`): `CMD-SHELL` (also `docker run --health-cmd`) needs `/bin/sh`, which a scratch image does not have, and reports `unhealthy`.
+`LISTEN_ADDR` is optional; enable it in compose as shown below. The subcommand reads `LISTEN_ADDR` from its own environment and fails with `LISTEN_ADDR is not set` otherwise, so set it in the service's `environment`. Use the exec form (`test: ["CMD", ...]`): `CMD-SHELL` (also `docker run --health-cmd`) needs `/bin/sh`, which a scratch image does not have, and reports `unhealthy`.
 
 ## Gotify setup
 
@@ -128,7 +140,7 @@ services:
       QUIET_HOURS: "22:00-06:00"
       REMIND_AFTER: 6h
       NOTIFY_ON_START: "true"
-      LISTEN_ADDR: ":8080"
+      LISTEN_ADDR: "127.0.0.1:8080"
     healthcheck:
       test: ["CMD", "/mail-archiver-watchdog", "healthcheck"]
       interval: 30s
@@ -136,6 +148,10 @@ services:
       retries: 3
       start_period: 10s
 ```
+
+Deployed in the same compose stack as the reverse proxy in front of Mail-Archiver? Add `depends_on: [caddy]`
+(your proxy service name) to the watchdog. It only orders the container start; `STARTUP_GRACE` covers the time until
+the proxy actually listens.
 
 Docker secrets: use `MA_API_TOKEN_FILE=/run/secrets/ma_api_token` and `GOTIFY_TOKEN_FILE=/run/secrets/gotify_token`
 instead of the plain variables.

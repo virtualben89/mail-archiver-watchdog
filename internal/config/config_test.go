@@ -163,3 +163,37 @@ func TestSecretNeverFormatted(t *testing.T) {
 		t.Error("expected redaction marker")
 	}
 }
+
+func TestStartupGrace(t *testing.T) {
+	c, err := Load(env(minimal(), nil))
+	if err != nil || c.StartupGrace != 60*time.Second {
+		t.Fatalf("default = %v, %v", c.StartupGrace, err)
+	}
+	for in, want := range map[string]time.Duration{"0": 0, "0s": 0, "5s": 5 * time.Second, "10m": 10 * time.Minute} {
+		m := minimal()
+		m["STARTUP_GRACE"] = in
+		c, err := Load(env(m, nil))
+		if err != nil || c.StartupGrace != want {
+			t.Errorf("STARTUP_GRACE=%q = %v, %v; want %v", in, c.StartupGrace, err, want)
+		}
+	}
+	for _, in := range []string{"-5s", "11m", "1h", "soon", "10"} {
+		m := minimal()
+		m["STARTUP_GRACE"] = in
+		if _, err := Load(env(m, nil)); err == nil || !strings.Contains(err.Error(), "STARTUP_GRACE") {
+			t.Errorf("STARTUP_GRACE=%q: err = %v", in, err)
+		}
+	}
+}
+
+func TestStartupGraceInLogValue(t *testing.T) {
+	c, err := Load(env(minimal(), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "config", c)
+	if !strings.Contains(buf.String(), "startup_grace=1m0s") {
+		t.Errorf("log: %s", buf.String())
+	}
+}

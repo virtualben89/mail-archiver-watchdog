@@ -193,11 +193,15 @@ func (c *Client) Accounts(ctx context.Context) ([]Account, error) {
 	}
 	out := make([]Account, 0, len(raw))
 	for _, r := range raw {
+		id, ok := idScalar(r.ID)
+		if !ok {
+			return nil, &Error{Kind: KindDecode, Msg: "API returned an account id that is neither a string nor a number"}
+		}
 		a := Account{
-			ID:           strings.Trim(string(r.ID), `"`),
+			ID:           id,
 			Name:         r.Name,
 			EmailAddress: r.EmailAddress,
-			Provider:     strings.Trim(string(r.Provider), `"`),
+			Provider:     scalar(r.Provider),
 			IsEnabled:    r.IsEnabled,
 		}
 		if r.LastSync != nil {
@@ -210,6 +214,34 @@ func (c *Client) Accounts(ctx context.Context) ([]Account, error) {
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+// idScalar decodes a JSON string or number. Missing and null values give ""
+// (ok). Objects, arrays and booleans are rejected: an id is used as a state key
+// and shown in alerts, so it must be a plain scalar.
+func idScalar(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", true
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s, true
+	}
+	var n json.Number
+	if json.Unmarshal(raw, &n) == nil {
+		return n.String(), true
+	}
+	return "", false
+}
+
+// scalar is idScalar for informational values: anything that is not a string
+// or number becomes "?" instead of leaking raw JSON into messages.
+func scalar(raw json.RawMessage) string {
+	s, ok := idScalar(raw)
+	if !ok {
+		return "?"
+	}
+	return s
 }
 
 // Stats is the /api/v1/stats answer. DatabaseSizeInMB is a string in the API.
@@ -233,7 +265,7 @@ func (c *Client) Stats(ctx context.Context) (Stats, error) {
 	}
 	return Stats{
 		Emails: raw.Emails, Accounts: raw.Accounts, Attachments: raw.Attachments,
-		DatabaseSizeInMB: strings.Trim(string(raw.DatabaseSizeInMB), `"`),
+		DatabaseSizeInMB: scalar(raw.DatabaseSizeInMB),
 	}, nil
 }
 

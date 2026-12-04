@@ -6,6 +6,50 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-04
+
+Security fixes from an audit of 1.0.0. No configuration changes, no breaking changes.
+
+### Security
+- **Markdown/title injection in alerts (low).** Account names, e-mail addresses, ids, providers, health check
+  names/statuses and the database size from the Mail-Archiver API went unescaped into Gotify messages that are
+  rendered as markdown. A compromised or malicious API could add lines, links, images or a fake
+  "✅ Behoben" status to an alert. Now all such values are stripped of control characters (including CR/LF/tab),
+  length-limited (120 characters per value, 250 per title, 16 KiB per message) and markdown-escaped; titles are
+  single-line plain text; values are no longer wrapped in backticks. Account `id`, `provider` and
+  `databaseSizeInMB` are decoded as string-or-number scalars: an object/array `id` is a decode error (shown as an
+  API problem), an object/array `provider` or database size is shown as `?`.
+- **Alerts silently lost on outbox overflow (low).** More than 50 events in one cycle (for example all accounts
+  stale at once) evicted the oldest queued alerts even though Gotify was healthy. Evicted alerts were already
+  marked as pushed and were never raised again, and the summary falsely claimed that Gotify was unreachable. Now
+  more than 20 events of one cycle are sent as one aggregated message that lists every affected problem, and
+  the overflow summary is cause-neutral and names the dropped titles (bounded list).
+- **Poison message could block the queue (hardening).** A message that Gotify permanently refused (HTTP 4xx other
+  than 408/429) was retried forever and blocked all messages behind it. Such messages are now dropped with a
+  warning log and the queue continues. 401/403/404 stay retryable on purpose (wrong token/URL, not a bad message).
+- **Unbounded memory (hardening).** The buffer of resolved problems during quiet hours is capped at 200 entries
+  (overflow is counted and reported as "und N weitere"), titles/details are length-limited, digests list at most
+  100 items per section.
+- **Cleartext tokens (hardening).** A warning is logged at startup when `MA_BASE_URL` or `GOTIFY_URL` uses
+  `http://` with a non-loopback host.
+- **Error text hygiene (hardening).** Gotify error text is scrubbed of the token *before* it is shortened (a token
+  cut by the limit can no longer leak a prefix), and shortened rune-safely on a single line.
+
+### Changed
+- Image build: `GOTOOLCHAIN=local` in the build stage, so the pinned Go image is the only toolchain used.
+- Release workflow: prerelease tags (containing `-`) no longer move the `latest` image tag.
+- `healthcheck` trims whitespace around `LISTEN_ADDR`, like the configuration loader does.
+- Alerts no longer wrap values in backticks; values are quoted with `"` in the detail text.
+- Many simultaneous events are aggregated into one message (see Security).
+
+### Added
+- License texts in the image: `/licenses/LICENSE` (MIT), `/licenses/go/LICENSE` (Go, BSD-3-Clause),
+  `/licenses/ca-certificates/LICENSE` (CA bundle, MPL-2.0), and `/licenses/THIRD_PARTY_NOTICES.md`. Image label
+  `org.opencontainers.image.licenses` is now `MIT AND BSD-3-Clause AND MPL-2.0`.
+- `THIRD_PARTY_NOTICES.md` and `third_party/ca-certificates/LICENSE`.
+- README: notes on sanitized alerts, aggregation, permanent rejections, the cleartext warning, digest pinning and
+  `gh attestation verify`.
+
 ## [1.0.0] - 2026-12-04
 
 ### Added
@@ -19,5 +63,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Optional `/healthz` (`LISTEN_ADDR`) and a `healthcheck` subcommand for the scratch image.
 - Static, multi-arch (amd64, arm64) scratch image running as `65532`, read-only rootfs capable, no volume.
 
-[Unreleased]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/virtualben89/mail-archiver-watchdog/releases/tag/v1.0.0

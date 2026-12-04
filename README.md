@@ -98,7 +98,7 @@ The scratch image has no shell or curl, so `mail-archiver-watchdog healthcheck` 
 ```yaml
 services:
   mail-archiver-watchdog:
-    image: ghcr.io/virtualben89/mail-archiver-watchdog:latest
+    image: ghcr.io/virtualben89/mail-archiver-watchdog:1.0.0
     restart: unless-stopped
     read_only: true
     user: "65532:65532"
@@ -143,14 +143,10 @@ Layout: `cmd/mail-archiver-watchdog` (loop, signals, `healthcheck`), `internal/c
 client), `internal/check` (evaluation), `internal/state` (state machine), `internal/notify` (Gotify, quiet hours,
 outbox), `internal/server` (`/healthz`).
 
-## Going public
+## Releases
 
-While the repository is private, CI and the release workflow run on a self-hosted runner on devhost
-(`runs-on: [self-hosted, devhost]`, `.github/actionlint.yaml` declares the label). When the repository is made
-public, change `runs-on` in `.github/workflows/ci.yml` and `release.yml` to `ubuntu-latest`, remove the
-`devhost` label from `.github/actionlint.yaml` and uninstall the runner. Self-hosted runners on public repositories
-would run fork pull requests inside the LAN. The release workflow only runs for `v*` tags; image provenance
-attestation is skipped while the repository is private (requires a public repo).
+Pushing a `vX.Y.Z` tag runs the release workflow (CI on GitHub-hosted runners): tests, multi-arch image (amd64, arm64) on GHCR with a signed provenance attestation, and a GitHub release with the CHANGELOG section as notes.
+Image tags have no `v` prefix: `X.Y.Z`, `X.Y` and `latest` (the git tag stays `vX.Y.Z`). Pin `X.Y.Z` in production.
 
 ## License
 

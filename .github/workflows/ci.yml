@@ -10,12 +10,10 @@ permissions:
   contents: read
 
 # Third-party actions are pinned to commit SHAs; Dependabot keeps them current.
-# The repo is private, so jobs run on the self-hosted runner on devhost.
-# When the repo goes public: change runs-on to ubuntu-latest (see README, "Going public").
 jobs:
   test:
     name: Lint & test
-    runs-on: [self-hosted, devhost]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +40,7 @@ jobs:
   docker:
     name: Docker image
     needs: test
-    runs-on: [self-hosted, devhost]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -11,12 +11,10 @@ permissions:
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/mail-archiver-watchdog
 
-# The repo is private, so jobs run on the self-hosted runner on devhost.
-# When the repo goes public: change runs-on to ubuntu-latest (see README, "Going public").
 jobs:
   test:
     name: Lint & test
-    runs-on: [self-hosted, devhost]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,7 +31,7 @@ jobs:
   image:
     name: Multi-arch image
     needs: test
-    runs-on: [self-hosted, devhost]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
@@ -49,7 +47,7 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=semver,pattern=v{{version}}
+            type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
       - name: Log in to GHCR
@@ -72,9 +70,7 @@ jobs:
             VERSION=${{ github.ref_name }}
           provenance: true
           sbom: true
-      # Artifact attestations need a public repo (or GitHub Enterprise Cloud for private ones).
       - name: Attest image provenance
-        if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
@@ -84,7 +80,7 @@ jobs:
   release:
     name: GitHub release
     needs: image
-    runs-on: [self-hosted, devhost]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:

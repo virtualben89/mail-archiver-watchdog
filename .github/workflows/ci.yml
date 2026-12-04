@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Third-party actions are pinned to commit SHAs; Dependabot keeps them current.
+jobs:
+  test:
+    name: Lint & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - run: go test -race -count=1 ./...
+      - name: Cross-compile arm64
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o /dev/null ./cmd/mail-archiver-watchdog
+      - name: Release notes script
+        run: |
+          printf '## [Unreleased]\n\n## [1.2.3] - 2026-01-01\n\n### Added\n- x\n\n[1.2.3]: https://example.org/c\n' > "$RUNNER_TEMP/CL.md"
+          ./scripts/release-notes.sh v1.2.3 "$RUNNER_TEMP/CL.md" | grep -q '^- x'
+          ! ./scripts/release-notes.sh v9.9.9 "$RUNNER_TEMP/CL.md"
+
+  docker:
+    name: Docker image
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build image (amd64)
+        run: docker build --build-arg VERSION=ci-smoke -t mail-archiver-watchdog:smoke .
+      - name: Smoke test image
+        run: |
+          set -eu
+          docker rm -f maw-smoke >/dev/null 2>&1 || true
+          trap 'docker rm -f maw-smoke >/dev/null 2>&1 || true' EXIT
+          docker image ls mail-archiver-watchdog:smoke --format 'size: {{.Size}}'
+          docker run --rm mail-archiver-watchdog:smoke version
+          # Invalid config must exit non-zero.
+          if docker run --rm mail-archiver-watchdog:smoke; then echo "expected failure"; exit 1; fi
+          # Read-only rootfs, non-root, unreachable targets: the loop must stay alive and /healthz must answer.
+          docker run -d --name maw-smoke --read-only --user 65532:65532 \
+            -e MA_BASE_URL=http://127.0.0.1:1 -e MA_API_TOKEN=ci-smoke-token \
+            -e GOTIFY_URL=http://127.0.0.1:1 -e GOTIFY_TOKEN=ci-smoke-token \
+            -e LISTEN_ADDR=:8080 -e TZ=Europe/Berlin -e QUIET_HOURS=22:00-06:00 \
+            mail-archiver-watchdog:smoke
+          ok=0
+          for _ in $(seq 1 15); do
+            if docker exec maw-smoke /mail-archiver-watchdog healthcheck; then ok=1; break; fi
+            sleep 1
+          done
+          if [ "$ok" != 1 ]; then docker logs maw-smoke; exit 1; fi
+          sleep 2
+          docker logs maw-smoke 2>&1 | grep -q 'API check failed'

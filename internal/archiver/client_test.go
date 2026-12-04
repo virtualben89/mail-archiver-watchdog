@@ -2,6 +2,7 @@ package archiver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -89,6 +90,54 @@ func TestEndpointsAndAuth(t *testing.T) {
 	s, err := c.Stats(ctx)
 	if err != nil || s.Emails != 123456 || s.DatabaseSizeInMB != "1234.56" {
 		t.Errorf("stats: %+v %v", s, err)
+	}
+}
+
+func TestScalarDecoding(t *testing.T) {
+	for _, tc := range []struct {
+		raw    string
+		want   string
+		wantOK bool
+	}{
+		{`"abc"`, "abc", true}, {`42`, "42", true}, {`1.5`, "1.5", true}, {`null`, "", true}, {``, "", true},
+		{`{"a":"b"}`, "", false}, {`["x"]`, "", false}, {`true`, "", false},
+	} {
+		got, ok := idScalar(json.RawMessage(tc.raw))
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("idScalar(%s) = %q,%v want %q,%v", tc.raw, got, ok, tc.want, tc.wantOK)
+		}
+	}
+	if got := scalar(json.RawMessage(`{"a":1}`)); got != "?" {
+		t.Errorf("scalar(object) = %q", got)
+	}
+}
+
+func TestAccountsRejectObjectID(t *testing.T) {
+	c, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":{"x":"**✅ Behoben**"},"name":"A","isEnabled":true}]`))
+	}), "t")
+	_, err := c.Accounts(context.Background())
+	var ae *Error
+	if !errors.As(err, &ae) || ae.Kind != KindDecode {
+		t.Fatalf("want decode error, got %v", err)
+	}
+}
+
+func TestObjectProviderAndSizeBecomePlaceholder(t *testing.T) {
+	c, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/stats" {
+			_, _ = w.Write([]byte(`{"databaseSizeInMB":["` + "`x`" + `"]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":1,"provider":{"a":[1,2]},"isEnabled":true}]`))
+	}), "t")
+	a, err := c.Accounts(context.Background())
+	if err != nil || len(a) != 1 || a[0].Provider != "?" || a[0].ID != "1" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	st, err := c.Stats(context.Background())
+	if err != nil || st.DatabaseSizeInMB != "?" {
+		t.Fatalf("%+v %v", st, err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/virtualben89/mail-archiver-watchdog/internal/check"
+	"github.com/virtualben89/mail-archiver-watchdog/internal/textutil"
 )
 
 // Params are the timing rules.
@@ -60,7 +61,13 @@ type Item struct {
 type Digest struct {
 	Open     []Item // problems that still exist
 	Resolved []Item // "war: ... (behoben)", never pushed on their own
+	// ResolvedMore counts resolved problems that were not kept because more
+	// than MaxResolved accumulated during one quiet window.
+	ResolvedMore int
 }
+
+// MaxResolved bounds the resolved-problem buffer held during quiet hours.
+const MaxResolved = 200
 
 // Output is the result of one Update.
 type Output struct {
@@ -80,6 +87,7 @@ type Tracker struct {
 	p        Params
 	entries  map[string]*entry
 	resolved []Item
+	overflow int // resolved items beyond MaxResolved, counted only
 }
 
 // New creates an empty tracker.
@@ -117,7 +125,11 @@ func (t *Tracker) Update(now time.Time, findings []check.Finding, apiDown, quiet
 		if e.pushed {
 			out.Events = append(out.Events, Event{Kind: Recovery, Key: key, Title: e.title, Detail: e.detail, FirstSeen: e.firstSeen, Now: now})
 		} else {
-			t.resolved = append(t.resolved, Item{Key: key, Title: e.title, Detail: e.detail, FirstSeen: e.firstSeen, ResolvedAt: now})
+			if len(t.resolved) >= MaxResolved {
+				t.overflow++
+			} else {
+				t.resolved = append(t.resolved, Item{Key: key, Title: e.title, Detail: e.detail, FirstSeen: e.firstSeen, ResolvedAt: now})
+			}
 		}
 	}
 
@@ -134,7 +146,7 @@ func (t *Tracker) Update(now time.Time, findings []check.Finding, apiDown, quiet
 			e = &entry{firstSeen: now}
 			t.entries[key] = e
 		}
-		e.title, e.detail = f.Title, f.Detail
+		e.title, e.detail = textutil.Clean(f.Title, textutil.MaxTitle), textutil.Clean(f.Detail, textutil.MaxTitle)
 		age := now.Sub(e.firstSeen)
 		escalated := !quiet || age >= t.p.EscalateAfter
 
@@ -165,7 +177,8 @@ func (t *Tracker) Update(now time.Time, findings []check.Finding, apiDown, quiet
 			e.pushed, e.lastPushed = true, now
 		}
 		d.Resolved, t.resolved = t.resolved, nil
-		if len(d.Open)+len(d.Resolved) > 0 {
+		d.ResolvedMore, t.overflow = t.overflow, 0
+		if len(d.Open)+len(d.Resolved)+d.ResolvedMore > 0 {
 			out.Digest = &d
 		}
 	}

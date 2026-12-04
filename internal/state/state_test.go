@@ -1,10 +1,13 @@
 package state
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/virtualben89/mail-archiver-watchdog/internal/check"
+	"github.com/virtualben89/mail-archiver-watchdog/internal/textutil"
 )
 
 var t0 = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
@@ -36,6 +39,34 @@ func eq(t *testing.T, got []string, want ...string) {
 		if got[i] != want[i] {
 			t.Fatalf("got %v, want %v", got, want)
 		}
+	}
+}
+
+func TestResolvedBufferIsCapped(t *testing.T) {
+	tr := New(Params{EscalateAfter: time.Hour})
+	var fs []check.Finding
+	for i := 0; i < MaxResolved+37; i++ {
+		fs = append(fs, check.Finding{Key: fmt.Sprintf("account:%d", i), Title: "t", Detail: "d"})
+	}
+	t0 := time.Date(2026, 12, 3, 22, 30, 0, 0, time.UTC)
+	tr.Update(t0, fs, false, true) // quiet: buffered, nothing pushed
+	tr.Update(t0.Add(time.Minute), nil, false, true)
+	if len(tr.resolved) != MaxResolved || tr.overflow != 37 {
+		t.Fatalf("resolved=%d overflow=%d", len(tr.resolved), tr.overflow)
+	}
+	out := tr.Update(t0.Add(2*time.Minute), nil, false, false)
+	if out.Digest == nil || len(out.Digest.Resolved) != MaxResolved || out.Digest.ResolvedMore != 37 || tr.overflow != 0 {
+		t.Fatalf("digest=%+v", out.Digest)
+	}
+}
+
+func TestFindingTextIsCapped(t *testing.T) {
+	tr := New(Params{EscalateAfter: time.Hour})
+	long := strings.Repeat("x", 100000)
+	out := tr.Update(time.Now(), []check.Finding{{Key: "k", Title: long, Detail: "a\nb" + long}}, false, false)
+	e := out.Events[0]
+	if len([]rune(e.Title)) > textutil.MaxTitle || len([]rune(e.Detail)) > textutil.MaxTitle || strings.Contains(e.Detail, "\n") {
+		t.Fatalf("not capped/cleaned: %d %d", len(e.Title), len(e.Detail))
 	}
 }
 

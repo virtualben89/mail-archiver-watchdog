@@ -17,9 +17,15 @@ import (
 	"github.com/virtualben89/mail-archiver-watchdog/internal/notify"
 	"github.com/virtualben89/mail-archiver-watchdog/internal/server"
 	"github.com/virtualben89/mail-archiver-watchdog/internal/state"
+	"github.com/virtualben89/mail-archiver-watchdog/internal/textutil"
 )
 
-const outboxMax = 50
+const (
+	outboxMax = 50
+	// More events than this in one cycle are sent as one aggregated message
+	// instead of one message each (a mass failure must not overflow the outbox).
+	aggregateAbove = 20
+)
 
 type watchdog struct {
 	cfg     *config.Config
@@ -42,12 +48,16 @@ func newWatchdog(cfg *config.Config, log *slog.Logger, now func() time.Time) (*w
 	if err != nil {
 		return nil, err
 	}
+	ob := notify.NewOutbox(gotify, outboxMax, cfg.PrioAlert)
+	ob.OnReject = func(m notify.Message, err error) {
+		log.Warn("Gotify permanently rejected a message, dropped", "title", m.Title, "err", err)
+	}
 	w := &watchdog{
 		cfg:     cfg,
 		log:     log,
 		api:     api,
 		tracker: state.New(state.Params{RemindAfter: cfg.RemindAfter, EscalateAfter: cfg.QuietEscalateAfter}),
-		outbox:  notify.NewOutbox(gotify, outboxMax, cfg.PrioAlert),
+		outbox:  ob,
 		format: notify.Formatter{
 			Prio: notify.Priorities{Alert: cfg.PrioAlert, Recovery: cfg.PrioRecovery, Digest: cfg.PrioDigest},
 			Loc:  cfg.Location,
@@ -71,6 +81,8 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, now func() t
 	if cfg.InsecureTLS {
 		log.Warn("TLS certificate verification is disabled (TLS_INSECURE_SKIP_VERIFY)")
 	}
+	warnCleartext(log, "MA_BASE_URL", cfg.BaseURL)
+	warnCleartext(log, "GOTIFY_URL", cfg.GotifyURL)
 
 	var srv *http.Server
 	srvErr := make(chan error, 1)
@@ -127,7 +139,14 @@ func (w *watchdog) cycle(ctx context.Context) {
 	out := w.tracker.Update(now, findings, apiDown, quiet)
 	for _, e := range out.Events {
 		w.log.Info("notification queued", "kind", e.Kind.String(), "key", e.Key, "title", e.Title)
-		w.outbox.Add(w.format.Event(e))
+	}
+	if len(out.Events) > aggregateAbove {
+		w.log.Info("aggregating notifications", "events", len(out.Events))
+		w.outbox.Add(w.format.Aggregate(out.Events))
+	} else {
+		for _, e := range out.Events {
+			w.outbox.Add(w.format.Event(e))
+		}
 	}
 	if out.Digest != nil {
 		w.log.Info("digest queued", "open", len(out.Digest.Open), "resolved", len(out.Digest.Resolved))
@@ -177,6 +196,23 @@ func (w *watchdog) collect(ctx context.Context, now time.Time) (findings []check
 	return res.Findings, false
 }
 
+// warnCleartext logs a warning when a token would travel over plain http to a
+// non-loopback host.
+func warnCleartext(log *slog.Logger, name, raw string) {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "http") {
+		return
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return
+	}
+	log.Warn(name+" uses http:// with a non-loopback host: the token is sent in cleartext; use https:// unless this is a trusted private network", "host", host)
+}
+
 // queueStartMessage sends a functional-test message. /stats is informational only.
 func (w *watchdog) queueStartMessage(ctx context.Context) {
 	var b strings.Builder
@@ -185,9 +221,9 @@ func (w *watchdog) queueStartMessage(ctx context.Context) {
 		host = u.Host
 	}
 	fmt.Fprintf(&b, "**Mail-Archiver Watchdog %s** läuft.\n\n", version)
-	fmt.Fprintf(&b, "- Ziel: `%s`\n- Prüfintervall: %s, Sync gilt als veraltet nach %s\n", host, w.cfg.CheckInterval, w.cfg.StaleAfter)
+	fmt.Fprintf(&b, "- Ziel: %s\n- Prüfintervall: %s, Sync gilt als veraltet nach %s\n", textutil.Text(host, textutil.MaxName), w.cfg.CheckInterval, w.cfg.StaleAfter)
 	if w.cfg.QuietEnabled() {
-		fmt.Fprintf(&b, "- Ruhezeit: %s (%s), Durchbruch nach %s\n", w.cfg.QuietHours, w.cfg.Location, w.cfg.QuietEscalateAfter)
+		fmt.Fprintf(&b, "- Ruhezeit: %s (%s), Durchbruch nach %s\n", textutil.Text(w.cfg.QuietHours, textutil.MaxName), textutil.Text(w.cfg.Location.String(), textutil.MaxName), w.cfg.QuietEscalateAfter)
 	}
 	if w.cfg.RemindAfter > 0 {
 		fmt.Fprintf(&b, "- Erinnerung nach %s\n", w.cfg.RemindAfter)
@@ -197,9 +233,9 @@ func (w *watchdog) queueStartMessage(ctx context.Context) {
 	}
 	if st, err := w.api.Stats(ctx); err != nil {
 		w.log.Warn("stats unavailable for start message", "err", err)
-		fmt.Fprintf(&b, "- Statistik: nicht abrufbar (%s)\n", err)
+		fmt.Fprintf(&b, "- Statistik: nicht abrufbar (%s)\n", textutil.Text(err.Error(), textutil.MaxTitle))
 	} else {
-		fmt.Fprintf(&b, "- Archiv: %d E-Mails, %d Postfächer, %d Anhänge, Datenbank %s MB\n", st.Emails, st.Accounts, st.Attachments, st.DatabaseSizeInMB)
+		fmt.Fprintf(&b, "- Archiv: %d E-Mails, %d Postfächer, %d Anhänge, Datenbank %s MB\n", st.Emails, st.Accounts, st.Attachments, textutil.Text(st.DatabaseSizeInMB, 32))
 	}
 	w.outbox.Add(notify.Message{Title: "▶️ Mail-Archiver Watchdog gestartet", Body: strings.TrimRight(b.String(), "\n"), Priority: w.cfg.PrioRecovery})
 }

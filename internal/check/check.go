@@ -9,9 +9,12 @@ import (
 	"time"
 
 	"github.com/virtualben89/mail-archiver-watchdog/internal/archiver"
+	"github.com/virtualben89/mail-archiver-watchdog/internal/textutil"
 )
 
-// Finding is one problem. Key identifies it across cycles.
+// Finding is one problem. Key identifies it across cycles. Title and Detail
+// are single-line plain text (sanitised, no markdown); the notify package
+// escapes them when it renders a message.
 type Finding struct {
 	Key    string
 	Title  string
@@ -45,7 +48,7 @@ func APIDown(err error) Finding {
 	if errors.As(err, &ae) && ae.Kind == archiver.KindAuth {
 		title = "Mail-Archiver API lehnt den Token ab"
 	}
-	return Finding{Key: KeyAPI, Title: title, Detail: err.Error()}
+	return Finding{Key: KeyAPI, Title: title, Detail: textutil.Clean(err.Error(), textutil.MaxTitle)}
 }
 
 // Evaluate checks health and accounts against the parameters. now should be UTC.
@@ -54,21 +57,23 @@ func Evaluate(now time.Time, h archiver.Health, accounts []archiver.Account, p P
 
 	// Health: name every failing check; fall back to the overall status.
 	failing := 0
+	overall := textutil.Clean(h.Status, textutil.MaxName)
 	for name, st := range h.Checks {
 		if !healthy(st) {
 			failing++
+			n, s := textutil.Clean(name, textutil.MaxName), textutil.Clean(st, textutil.MaxName)
 			fs = append(fs, Finding{
-				Key:    "health:" + name,
-				Title:  fmt.Sprintf("Health-Check %q: %s", name, st),
-				Detail: fmt.Sprintf("Check `%s` meldet `%s` (Gesamtstatus `%s`).", name, st, h.Status),
+				Key:    "health:" + n,
+				Title:  fmt.Sprintf("Health-Check \"%s\": %s", n, s),
+				Detail: fmt.Sprintf("Check \"%s\" meldet \"%s\" (Gesamtstatus \"%s\").", n, s, overall),
 			})
 		}
 	}
 	if failing == 0 && !healthy(h.Status) {
 		fs = append(fs, Finding{
 			Key:    "health:status",
-			Title:  fmt.Sprintf("Health-Status: %s", h.Status),
-			Detail: fmt.Sprintf("Gesamtstatus `%s`, alle einzelnen Checks sind gesund.", h.Status),
+			Title:  fmt.Sprintf("Health-Status: %s", overall),
+			Detail: fmt.Sprintf("Gesamtstatus \"%s\", alle einzelnen Checks sind gesund.", overall),
 		})
 	}
 
@@ -78,20 +83,21 @@ func Evaluate(now time.Time, h archiver.Health, accounts []archiver.Account, p P
 			continue
 		}
 		active++
-		who := a.EmailAddress
+		who := textutil.Clean(a.EmailAddress, textutil.MaxName)
 		if who == "" {
-			who = a.Name
+			who = textutil.Clean(a.Name, textutil.MaxName)
 		}
-		key := "account:" + a.ID
+		id := textutil.Clean(a.ID, textutil.MaxName)
+		key := "account:" + id
 		switch {
 		case a.LastSync == nil:
 			fs = append(fs, Finding{Key: key, Title: "Postfach nie synchronisiert: " + who,
-				Detail: fmt.Sprintf("Postfach `%s` (ID %s) wurde noch nie synchronisiert.", who, a.ID)})
+				Detail: fmt.Sprintf("Postfach \"%s\" (ID %s) wurde noch nie synchronisiert.", who, id)})
 		case now.Sub(*a.LastSync) > p.StaleAfter:
 			age := now.Sub(*a.LastSync).Round(time.Minute)
 			fs = append(fs, Finding{Key: key, Title: "Sync veraltet: " + who,
-				Detail: fmt.Sprintf("Postfach `%s` (ID %s): letzter Sync vor %s (%s UTC), Grenze %s.",
-					who, a.ID, age, a.LastSync.Format("2006-01-02 15:04"), p.StaleAfter)})
+				Detail: fmt.Sprintf("Postfach \"%s\" (ID %s): letzter Sync vor %s (%s UTC), Grenze %s.",
+					who, id, age, a.LastSync.Format("2006-01-02 15:04"), p.StaleAfter)})
 		}
 	}
 	if p.ExpectedAccounts >= 0 && active != p.ExpectedAccounts {

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -33,7 +34,7 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stdout, "mail-archiver-watchdog", version)
 			return 0
 		case "healthcheck":
-			return healthcheck(os.Getenv("LISTEN_ADDR"), stderr)
+			return healthcheck(strings.TrimSpace(os.Getenv("LISTEN_ADDR")), stderr)
 		default:
 			_, _ = fmt.Fprintf(stderr, "usage: mail-archiver-watchdog [version|healthcheck]\nconfiguration is read from environment variables, see README\n")
 			return 2

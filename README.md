@@ -43,8 +43,23 @@ resolved while the API cannot be queried, because their real state is unknown.
   A problem older than `QUIET_ESCALATE_AFTER` (default 60 min) is pushed immediately. If such an escalated problem
   recovers during the quiet hours, the recovery is pushed immediately (`PRIORITY_RECOVERY`). A problem that appeared
   and was fixed during quiet hours without ever being pushed shows up in the digest as `war: ... (behoben)`.
+- **Mass failures are aggregated:** if one cycle produces more than 20 notifications (for example every account
+  goes stale at once), they are sent as **one** message listing every affected problem instead of 20+ pushes.
 - **Gotify unreachable:** logged, kept in a bounded in-memory outbox (50 messages) and retried every cycle. On
-  overflow the oldest are dropped and summarised in one message once delivery works again.
+  overflow the oldest are dropped and summarised in one message, naming the dropped titles (bounded list), once
+  delivery works again. The summary does not guess a cause.
+- **Permanent rejections are dropped, not retried forever:** if Gotify answers a message with HTTP 4xx other than
+  408/429 (for example 400 or 413: the message itself is refused), that message is dropped and logged as a warning
+  (`Gotify permanently rejected a message`), and the queue continues. Network errors, 5xx, 408 and 429 are retried.
+  401/403/404 are *not* treated as permanent: they point at a wrong token or URL, so the alerts stay queued until
+  you fix the configuration.
+- **Sanitized alerts:** everything that comes from the Mail-Archiver API (account names, addresses, ids, health check
+  names and statuses) is treated as untrusted. Control characters and newlines are replaced, values are length-limited
+  (120 characters per value, 250 per title, 16 KiB per message), and markdown characters are escaped, so a hostile
+  account name cannot add lines, links, images or fake status lines to an alert. Digests list at most 100 items
+  per section, then "und N weitere".
+- **Cleartext warning:** at startup a warning is logged if `MA_BASE_URL` or `GOTIFY_URL` uses `http://` with a
+  non-loopback host, because the token is then sent unencrypted.
 - Messages are sent as markdown (`extras: client::display: contentType text/markdown`), text is German.
 
 ## Configuration
@@ -146,8 +161,18 @@ outbox), `internal/server` (`/healthz`).
 ## Releases
 
 Pushing a `vX.Y.Z` tag runs the release workflow (CI on GitHub-hosted runners): tests, multi-arch image (amd64, arm64) on GHCR with a signed provenance attestation, and a GitHub release with the CHANGELOG section as notes.
-Image tags have no `v` prefix: `X.Y.Z`, `X.Y` and `latest` (the git tag stays `vX.Y.Z`). Pin `X.Y.Z` in production.
+Image tags have no `v` prefix: `X.Y.Z`, `X.Y` and `latest` (the git tag stays `vX.Y.Z`). Pin `X.Y.Z` in production, ideally by digest (`image: ghcr.io/virtualben89/mail-archiver-watchdog:X.Y.Z@sha256:...`).
+Prerelease tags (`vX.Y.Z-rc.1`) never move `latest`. Release images carry a signed provenance attestation; verify it with
+
+```sh
+gh attestation verify oci://ghcr.io/virtualben89/mail-archiver-watchdog:X.Y.Z --owner virtualben89
+```
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+The source code is MIT, Copyright (c) virtualben89, see [LICENSE](LICENSE).
+
+The container image additionally contains the Go runtime and standard library (BSD-3-Clause, The Go Authors) and
+the Mozilla CA bundle (MPL-2.0). Their license texts are shipped in the image under `/licenses`, and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) explains what is covered by which license. The image label
+`org.opencontainers.image.licenses` is `MIT AND BSD-3-Clause AND MPL-2.0`.

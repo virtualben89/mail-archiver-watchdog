@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+- Release workflow: the image label/annotation `org.opencontainers.image.licenses` is set to `MIT AND BSD-3-Clause AND MPL-2.0`; in 1.0.1 the metadata step overrode the Dockerfile label with the repository license `MIT`.
+
 ## [1.0.1] - 2026-12-04
 
 Security fixes from an audit of 1.0.0. No configuration changes, no breaking changes.

@@ -113,7 +113,7 @@ The scratch image has no shell or curl, so `mail-archiver-watchdog healthcheck` 
 ```yaml
 services:
   mail-archiver-watchdog:
-    image: ghcr.io/virtualben89/mail-archiver-watchdog:1.0.0
+    image: ghcr.io/virtualben89/mail-archiver-watchdog:latest
     restart: unless-stopped
     read_only: true
     user: "65532:65532"

@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-15
+
+Dependency update of the container image. No code changes, no configuration changes, no breaking changes.
+
+### Security
+- **Go 1.27.4 -> 1.27.5** (build image `golang:1.27-alpine`, digest `sha256:116c17d8...` replaces `sha256:70bd7dde...`).
+  The binary is statically linked, so this updates the Go runtime and standard library inside the image.
+  `govulncheck` reported four standard library vulnerabilities on a reachable code path in 1.0.2; all are fixed in 1.27.5:
+  - [GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038): excessive memory consumption from unused JSON errors in decoding (`encoding/json`; used to decode Mail-Archiver API responses).
+  - [GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049): HTTPS proxy HTTP/2 connection pooled under target authority (`net/http`; HTTP client for API and Gotify).
+  - [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051): excessive CPU consumption in IDNA processing (`net/http`).
+  - [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052): excessive CPU usage in ReverseProxy when forwarding many trailers (`net/http/httputil`; the watchdog has no reverse proxy, govulncheck flags it via the shared HTTP/2 client code in `net/http`).
+  Two further fixed vulnerabilities, [GO-2026-7037](https://pkg.go.dev/vuln/GO-2026-7037) (media type parsing) and
+  [GO-2026-7039](https://pkg.go.dev/vuln/GO-2026-7039) (`mime/multipart`), are in imported packages but not on a code path the watchdog calls.
+  With Go 1.27.5, `govulncheck` reports no vulnerabilities.
+- `go.mod` declares `go 1.27.5`.
+
+### Unchanged
+- Mozilla CA bundle: still `ca-certificates-bundle-20261020-r0` (byte-identical file). The build image moved from
+  Alpine 3.24.4 to 3.25.0, but only the CA bundle is copied from it into the image.
+- No third-party Go modules (standard library only).
+
 ## [1.0.2] - 2026-12-04
 
 ### Added
@@ -78,7 +100,8 @@ Security fixes from an audit of 1.0.0. No configuration changes, no breaking cha
 - Optional `/healthz` (`LISTEN_ADDR`) and a `healthcheck` subcommand for the scratch image.
 - Static, multi-arch (amd64, arm64) scratch image running as `65532`, read-only rootfs capable, no volume.
 
-[Unreleased]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/virtualben89/mail-archiver-watchdog/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/virtualben89/mail-archiver-watchdog/releases/tag/v1.0.0

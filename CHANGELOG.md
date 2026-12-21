@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- Build image `golang:1.27-alpine` re-pinned from `sha256:116c17d8...` to `sha256:8a75a689...`
+  (build stage only: Alpine 3.25.0 -> 3.25.1, apk-tools/libapk 3.0.11 -> 3.0.12). Go stays 1.27.5
+  (identical `go` binary). The runtime image (`FROM scratch`) is unchanged: the CA bundle is
+  byte-identical and the release binary is reproduced bit-for-bit. No code changes, no configuration changes.
+
 ## [1.0.3] - 2026-12-15
 
 Dependency update of the container image. No code changes, no configuration changes, no breaking changes.
